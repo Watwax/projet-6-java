@@ -40,11 +40,14 @@ To compile and run the application locally, follow these steps:
    ```bash
    ./gradlew bootRun
    ```
+   The `SPRING_DATASOURCE_PASSWORD` environment variable must be set (see [Configuration](#configuration)).
+
    For production, package the application as WAR and use a tomcat server
 
-To run the application and its PostgreSQL database with Docker (the image is built on first run), run the following
+To run the application and its PostgreSQL database with Docker (the image is built on first run), create your `.env` file, set the database password in it, then start the containers
 
 ```bash
+cp .env.example .env
 docker compose up -d
 ```
 

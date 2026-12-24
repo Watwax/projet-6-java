@@ -8,7 +8,8 @@ services:
     environment:
       SPRING_DATASOURCE_URL: "jdbc:postgresql://db:5432/workshopsdb"
       SPRING_DATASOURCE_USERNAME: workshops_user
-      SPRING_DATASOURCE_PASSWORD: oc2024
+      # Lu dans le fichier .env (non versionné), voir .env.example
+      SPRING_DATASOURCE_PASSWORD: "${SPRING_DATASOURCE_PASSWORD:?copier .env.example en .env et renseigner le mot de passe}"
     # Attendre que PostgreSQL accepte les connexions, pas seulement qu'il soit lancé
     depends_on:
       db:
@@ -26,7 +27,7 @@ services:
     image: postgres:13
     environment:
       POSTGRES_USER: workshops_user
-      POSTGRES_PASSWORD: oc2024
+      POSTGRES_PASSWORD: "${SPRING_DATASOURCE_PASSWORD:?copier .env.example en .env et renseigner le mot de passe}"
       POSTGRES_DB: workshopsdb
     volumes:
       - db-data:/var/lib/postgresql/data
