@@ -42,11 +42,13 @@ To compile and run the application locally, follow these steps:
    ```
    For production, package the application as WAR and use a tomcat server
 
-To run correctly the application with docker after you building it with tag workshop-organizer, run the following
+To run the application and its PostgreSQL database with Docker (the image is built on first run), run the following
 
 ```bash
 docker compose up -d
 ```
+
+The API is then available on http://localhost:8080. After a code change, rebuild the image with `docker compose up -d --build`.
 
 ## Configuration
 

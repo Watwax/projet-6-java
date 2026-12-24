@@ -1,0 +1,24 @@
+# Résultats de build et code généré (recréés dans l'image)
+.gradle
+build
+bin
+src/main/java-generated
+
+# Secrets éventuels
+.env*
+
+# Git, éditeur
+.git
+.gitignore
+.vscode
+.idea
+
+# Inutile au build
+Dockerfile
+.dockerignore
+docker-compose.yml
+db
+k8s
+values.tpl.yaml
+README.md
+*.log
