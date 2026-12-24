@@ -6,6 +6,7 @@ name: CI
 # Toutes les branches : le workflow peut être testé avant d'être mergé dans main
 on:
   push:
+    branches: ["**"]
 
 # Droits minimaux du GITHUB_TOKEN ; un job qui a besoin de plus le déclare lui-même
 permissions:
@@ -14,12 +15,16 @@ permissions:
 env:
   JAVA_VERSION: "21" # version exigée par le README
   NODE_VERSION: "22" # même version que le Dockerfile
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }} # propriétaire/dépôt
 
 jobs:
   test:
     name: Tests unitaires
     runs-on: ubuntu-latest # Chrome, requis par Karma, y est préinstallé
     timeout-minutes: 15
+    outputs:
+      project-type: ${{ steps.detect.outputs.type }} # réutilisé par le job build
 
     steps:
       - name: Récupérer le code
@@ -28,6 +33,7 @@ jobs:
           persist-credentials: false # ne pas laisser le token dans .git/config
 
       - name: Détecter le type de projet
+        id: detect
         run: |
           if [ -f build.gradle ]; then
             type=gradle
@@ -38,6 +44,7 @@ jobs:
             exit 1
           fi
           echo "PROJECT_TYPE=$type" >> "$GITHUB_ENV"
+          echo "type=$type" >> "$GITHUB_OUTPUT"
           echo "Projet détecté : $type"
 
       # --- Java / Gradle ---
@@ -88,3 +95,75 @@ jobs:
           name: test-results
           path: test-results/*.xml
           retention-days: 7
+
+  build:
+    name: Image Docker
+    needs: test # aucune image n'est publiée si les tests échouent
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # publier sur ghcr.io
+    env:
+      # URL qui doit répondre quand l'application fonctionne
+      APP_URL: ${{ needs.test.outputs.project-type == 'gradle' && 'http://localhost:8080/api/workshops' || 'http://localhost:80/' }}
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Met aussi le nom en minuscules (exigé par ghcr.io) et remplace les
+      # caractères interdits dans un tag : feature/x devient feature-x
+      - name: Définir le nom et le tag de l'image (branche-sha)
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          flavor: latest=false
+          tags: type=raw,value={{branch}}-{{sha}}
+
+      - name: Préparer Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Construire l'image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true # la garder en local pour la tester avant de la publier
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Vérifier que l'image fonctionne
+        env:
+          APP_IMAGE: ${{ steps.meta.outputs.tags }}
+        run: |
+          # Base de données jetable : mot de passe aléatoire, aucun secret nécessaire
+          SPRING_DATASOURCE_PASSWORD=$(openssl rand -hex 16)
+          export SPRING_DATASOURCE_PASSWORD
+          if docker compose up -d --no-build --wait --wait-timeout 180 \
+            && curl -fsS -o /dev/null --retry 10 --retry-delay 2 --retry-all-errors "$APP_URL"; then
+            echo "L'application répond sur $APP_URL"
+          else
+            docker compose logs
+            echo "::error::L'application ne répond pas sur $APP_URL"
+            exit 1
+          fi
+
+      # Connexion au dernier moment : les étapes précédentes n'ont pas accès au registre
+      - name: Se connecter au registre
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publier l'image
+        env:
+          APP_IMAGE: ${{ steps.meta.outputs.tags }}
+        run: |
+          docker push "$APP_IMAGE"
+          echo "Image publiée : \`$APP_IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
