@@ -1,0 +1,90 @@
+# Pipeline commun aux applications Angular (npm) et Java (Gradle).
+# Ce fichier est identique dans les deux dépôts : le type de projet est détecté
+# à l'exécution, avec les mêmes règles que run-tests.sh.
+name: CI
+
+# Toutes les branches : le workflow peut être testé avant d'être mergé dans main
+on:
+  push:
+
+# Droits minimaux du GITHUB_TOKEN ; un job qui a besoin de plus le déclare lui-même
+permissions:
+  contents: read
+
+env:
+  JAVA_VERSION: "21" # version exigée par le README
+  NODE_VERSION: "22" # même version que le Dockerfile
+
+jobs:
+  test:
+    name: Tests unitaires
+    runs-on: ubuntu-latest # Chrome, requis par Karma, y est préinstallé
+    timeout-minutes: 15
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false # ne pas laisser le token dans .git/config
+
+      - name: Détecter le type de projet
+        run: |
+          if [ -f build.gradle ]; then
+            type=gradle
+          elif [ -f package.json ]; then
+            type=npm
+          else
+            echo "::error::Projet non reconnu (ni build.gradle, ni package.json)"
+            exit 1
+          fi
+          echo "PROJECT_TYPE=$type" >> "$GITHUB_ENV"
+          echo "Projet détecté : $type"
+
+      # --- Java / Gradle ---
+      - name: Installer Java et restaurer le cache Gradle
+        if: env.PROJECT_TYPE == 'gradle'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: gradle
+
+      # --- Angular / npm ---
+      - name: Installer Node.js
+        if: env.PROJECT_TYPE == 'npm'
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      # Le cache intégré à setup-node vise ~/.npm, alors que run-tests.sh utilise
+      # le dossier .npm du projet (commande npm ci du README)
+      - name: Restaurer le cache npm
+        if: env.PROJECT_TYPE == 'npm'
+        uses: actions/cache@v6
+        with:
+          path: .npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+
+      # --- Étapes communes ---
+      - name: Lancer les tests
+        run: ./run-tests.sh
+
+      # Publier les rapports même si les tests échouent, à condition qu'il y en ait.
+      # Action tierce : figée sur un commit, car un tag peut être déplacé.
+      - name: Afficher le rapport dans le résumé du workflow
+        if: ${{ !cancelled() && hashFiles('test-results/*.xml') != '' }}
+        uses: dorny/test-reporter@14de1c42f731ff496d1e7aab59552145f4d84f13 # v3.3.3
+        with:
+          name: Tests unitaires (${{ env.PROJECT_TYPE }})
+          path: test-results/*.xml
+          reporter: java-junit # format JUnit XML, aussi produit par Karma
+          fail-on-error: false # l'étape « Lancer les tests » signale déjà l'échec
+
+      - name: Archiver les rapports JUnit
+        if: ${{ !cancelled() && hashFiles('test-results/*.xml') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: test-results/*.xml
+          retention-days: 7
