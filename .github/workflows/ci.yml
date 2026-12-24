@@ -15,6 +15,7 @@ permissions:
 env:
   JAVA_VERSION: "21" # version exigée par le README
   NODE_VERSION: "22" # même version que le Dockerfile
+  RELEASE_NODE_VERSION: "26" # exigée par semantic-release, indépendante de l'application
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }} # propriétaire/dépôt
 
@@ -104,6 +105,8 @@ jobs:
     permissions:
       contents: read
       packages: write # publier sur ghcr.io
+    outputs:
+      image: ${{ steps.meta.outputs.tags }} # réutilisée par le job release
     env:
       # URL qui doit répondre quand l'application fonctionne
       APP_URL: ${{ needs.test.outputs.project-type == 'gradle' && 'http://localhost:8080/api/workshops' || 'http://localhost:80/' }}
@@ -167,3 +170,60 @@ jobs:
         run: |
           docker push "$APP_IMAGE"
           echo "Image publiée : \`$APP_IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Release
+    needs: build
+    if: github.ref == 'refs/heads/main' # à chaque merge dans main
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # commit de version, tag et release GitHub
+      packages: write # tag de version sur l'image
+    concurrency: release # jamais deux releases en même temps
+
+    steps:
+      - name: Récupérer le code et tout l'historique
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # semantic-release analyse les commits depuis la dernière version
+          persist-credentials: false # semantic-release utilise GITHUB_TOKEN
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.RELEASE_NODE_VERSION }}
+
+      # Ne publie rien si aucun commit ne le justifie (seulement chore, docs, ci...)
+      - name: Créer la release
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          npx --yes
+          --package semantic-release@26.0.3
+          --package @semantic-release/changelog@8.0.0
+          --package @semantic-release/exec@8.0.1
+          --package @semantic-release/git@12.0.0
+          --package @semantic-release/github@13.0.2
+          --package conventional-changelog-conventionalcommits@10.4.3
+          semantic-release
+
+      - name: Se connecter au registre
+        if: steps.release.outputs.version != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Ajoute un tag à l'image déjà testée, sans la reconstruire
+      - name: Taguer l'image avec la version
+        if: steps.release.outputs.version != ''
+        env:
+          SOURCE_IMAGE: ${{ needs.build.outputs.image }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          release_image="${SOURCE_IMAGE%:*}:$VERSION"
+          docker buildx imagetools create --tag "$release_image" "$SOURCE_IMAGE"
+          echo "Version publiée : \`$release_image\`" >> "$GITHUB_STEP_SUMMARY"
