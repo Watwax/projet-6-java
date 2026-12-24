@@ -1,6 +1,7 @@
 # Résultats de build et code généré (recréés dans l'image)
 .gradle
 build
+test-results
 bin
 src/main/java-generated
 
